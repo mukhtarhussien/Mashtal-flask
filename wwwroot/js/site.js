@@ -22,7 +22,8 @@
 
     document.querySelectorAll('[data-image-preview]').forEach(form => {
         const input = form.querySelector('input[type="file"]');
-        const preview = form.closest('.admin-product')?.querySelector('.admin-preview');
+        const preview = form.closest('.admin-product')?.querySelector('.admin-preview')
+            || form.closest('.admin-create-form')?.querySelector('.admin-new-preview');
         if (!input || !preview) return;
         let currentUrl;
         input.addEventListener('change', () => {

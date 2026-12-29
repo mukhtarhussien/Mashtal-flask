@@ -1,7 +1,11 @@
-import json
+import base64
+import hashlib
+import hmac
 import os
 import re
 import secrets
+import struct
+import time
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -68,11 +72,37 @@ def product(pid, available_only=False):
 
 
 def admin_required():
-    if not os.environ.get("ADMIN_PASSWORD"):
-        abort(503, "إدارة الصور غير مفعّلة؛ عيّن ADMIN_PASSWORD أولاً.")
+    if not os.environ.get("ADMIN_PASSWORD") or not os.environ.get("ADMIN_TOTP_SECRET"):
+        abort(503, "إدارة المنتجات غير مفعّلة؛ عيّن ADMIN_PASSWORD وADMIN_TOTP_SECRET أولاً.")
     if not session.get("admin_authenticated"):
         return redirect(url_for("admin_login"))
     return None
+
+
+def valid_totp(secret, code):
+    if not re.fullmatch(r"[0-9]{6}", code):
+        return False
+    try:
+        key = base64.b32decode(secret.strip().upper() + "=" * (-len(secret.strip()) % 8))
+    except (ValueError, base64.binascii.Error):
+        return False
+    counter = int(time.time()) // 30
+    for step in (counter - 1, counter, counter + 1):
+        digest = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+        offset = digest[-1] & 0x0f
+        value = (struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7fffffff) % 1_000_000
+        if hmac.compare_digest(f"{value:06d}", code):
+            return True
+    return False
+
+
+def read_product_image(upload):
+    raw = upload.read(5 * 1024 * 1024 + 1) if upload else b""
+    signatures = [(b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"RIFF", "image/webp"), (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif")]
+    mime = next((kind for magic, kind in signatures if raw.startswith(magic)), None)
+    if mime == "image/webp" and raw[8:12] != b"WEBP":
+        mime = None
+    return (raw, mime) if raw and len(raw) <= 5 * 1024 * 1024 and mime else (None, None)
 
 
 @app.get("/media/products/<int:id>")
@@ -91,14 +121,15 @@ def product_image(id):
 
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
-    if not os.environ.get("ADMIN_PASSWORD"):
-        abort(503, "عيّن ADMIN_PASSWORD لتفعيل إدارة الصور.")
+    if not os.environ.get("ADMIN_PASSWORD") or not os.environ.get("ADMIN_TOTP_SECRET"):
+        abort(503, "عيّن ADMIN_PASSWORD وADMIN_TOTP_SECRET لتفعيل دخول الإدارة.")
     if request.method == "POST":
         supplied = request.form.get("password", "")
-        if secrets.compare_digest(supplied, os.environ["ADMIN_PASSWORD"]):
+        code = request.form.get("totp_code", "")
+        if secrets.compare_digest(supplied, os.environ["ADMIN_PASSWORD"]) and valid_totp(os.environ["ADMIN_TOTP_SECRET"], code):
             session["admin_authenticated"] = True
             return redirect(url_for("admin_products"))
-        flash("كلمة المرور غير صحيحة.")
+        flash("كلمة المرور أو رمز Google Authenticator غير صحيح.")
     return render_template("admin_login.html", title="دخول الإدارة")
 
 
@@ -117,24 +148,40 @@ def admin_products():
     if db is None:
         abort(503, "قاعدة البيانات غير مربوطة.")
     if request.method == "POST":
-        try:
-            product_id = int(request.form.get("product_id", "0"))
-        except ValueError:
-            abort(400)
-        upload = request.files.get("image")
-        raw = upload.read(5 * 1024 * 1024 + 1) if upload else b""
-        signatures = [(b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"RIFF", "image/webp"), (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif")]
-        mime = next((kind for magic, kind in signatures if raw.startswith(magic)), None)
-        if not raw or len(raw) > 5 * 1024 * 1024 or not mime or (mime == "image/webp" and raw[8:12] != b"WEBP"):
-            flash("اختار صورة PNG أو JPG أو WEBP أو GIF، وحجمها أقل من 5 ميغابايت.")
+        action = request.form.get("action")
+        if action == "add_product":
+            name = request.form.get("name", "").strip()
+            category = request.form.get("category", "")
+            description = request.form.get("description", "").strip()
+            try:
+                price = Decimal(request.form.get("price", ""))
+            except Exception:
+                price = Decimal(-1)
+            if not name or len(name) > 200 or category not in {"plant", "honey", "vinegar", "oil"} or not price.is_finite() or price < 0 or len(description) > 4000:
+                flash("تأكد من الاسم والتصنيف والسعر والوصف.")
+            else:
+                upload = request.files.get("image")
+                raw, mime = read_product_image(upload) if upload and upload.filename else (None, None)
+                if upload and upload.filename and raw is None:
+                    flash("الصورة لازم تكون PNG أو JPG أو WEBP أو GIF وحجمها أقل من 5 ميغابايت.")
+                else:
+                    with db:
+                        with db.cursor() as cur:
+                            cur.execute("INSERT INTO product(name,category,description,price,is_visible,is_available,image_data,image_mime_type) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id", (name, category, description, price, "is_visible" in request.form, "is_available" in request.form, raw, mime))
+                    flash("انضاف المنتج بنجاح.")
         else:
-            with db:
-                with db.cursor() as cur:
-                    cur.execute("UPDATE product SET image_data=%s,image_mime_type=%s WHERE id=%s", (raw, mime, product_id))
-                    if cur.rowcount:
-                        flash("انحفظت الصورة بقاعدة البيانات.")
-                    else:
-                        flash("ما لكيت هذا المنتج.")
+            try:
+                product_id = int(request.form.get("product_id", "0"))
+            except ValueError:
+                abort(400)
+            raw, mime = read_product_image(request.files.get("image"))
+            if raw is None:
+                flash("اختار صورة PNG أو JPG أو WEBP أو GIF، وحجمها أقل من 5 ميغابايت.")
+            else:
+                with db:
+                    with db.cursor() as cur:
+                        cur.execute("UPDATE product SET image_data=%s,image_mime_type=%s WHERE id=%s", (raw, mime, product_id))
+                        flash("انحفظت الصورة بقاعدة البيانات." if cur.rowcount else "ما لكيت هذا المنتج.")
         return redirect(url_for("admin_products"))
     with db:
         with db.cursor() as cur:

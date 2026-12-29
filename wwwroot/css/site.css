@@ -130,6 +130,15 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .admin-upload-form input[type="file"] { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: white; }
 .admin-upload-form .button { justify-self: start; border: 0; cursor: pointer; }
 .admin-page > .checkout-form { margin-top: 20px; }
+.admin-create { max-width: 720px; margin-top: 20px; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.admin-create h2, .admin-list-title { color: var(--green); }
+.admin-create-form { display: grid; gap: 9px; }
+.admin-create-form > input:not([type="checkbox"]), .admin-create-form select, .admin-create-form textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #d6d5ca; border-radius: 9px; background: white; }
+.admin-create-form textarea { resize: vertical; }
+.admin-new-preview { width: min(240px, 100%); aspect-ratio: 1; object-fit: cover; border-radius: 12px; background: #e9eadf; }
+.admin-check { display: flex; align-items: center; gap: 8px; }
+.admin-create-form .button { justify-self: start; border: 0; cursor: pointer; }
+.admin-list-title { margin-top: 34px; }
 @media (max-width: 600px) { .admin-product { grid-template-columns: 88px minmax(0, 1fr); gap: 12px; padding: 11px; } .admin-preview { width: 88px; } .admin-product-info h2 { font-size: 16px; } .admin-upload-form .button { width: 100%; padding-inline: 10px; font-size: 14px; } }
 
 .catalog-page { padding-top: 30px; }
