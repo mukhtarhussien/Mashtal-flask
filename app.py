@@ -5,11 +5,12 @@ import secrets
 from decimal import Decimal
 from urllib.parse import quote
 
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, flash, redirect, render_template, request, session, url_for
 
 app = Flask(__name__, static_folder="wwwroot", static_url_path="/assets")
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "development-only-change-me")
 app.config.update(SESSION_COOKIE_NAME=".Mashtal.Session", SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024 + 64 * 1024
 
 
 @app.context_processor
@@ -53,7 +54,7 @@ def catalog(scope="plants", kind=None, search=None):
         params.append("%" + re.sub(r"([%_\\])", r"\\\1", search.strip()) + "%")
     with db:
         with db.cursor() as cur:
-            cur.execute("SELECT * FROM product WHERE " + " AND ".join(where) + " ORDER BY name", params)
+            cur.execute("SELECT id,name,category,description,price,is_visible,is_available FROM product WHERE " + " AND ".join(where) + " ORDER BY name", params)
             return cur.fetchall()
 
 
@@ -62,8 +63,84 @@ def product(pid, available_only=False):
     if db is None: return None
     with db:
         with db.cursor() as cur:
-            cur.execute("SELECT * FROM product WHERE id=%s AND is_visible=true" + (" AND is_available=true" if available_only else ""), (pid,))
+            cur.execute("SELECT id,name,category,description,price,is_visible,is_available FROM product WHERE id=%s AND is_visible=true" + (" AND is_available=true" if available_only else ""), (pid,))
             return cur.fetchone()
+
+
+def admin_required():
+    if not os.environ.get("ADMIN_PASSWORD"):
+        abort(503, "إدارة الصور غير مفعّلة؛ عيّن ADMIN_PASSWORD أولاً.")
+    if not session.get("admin_authenticated"):
+        return redirect(url_for("admin_login"))
+    return None
+
+
+@app.get("/media/products/<int:id>")
+def product_image(id):
+    db = connection()
+    if db is None:
+        abort(404)
+    with db:
+        with db.cursor() as cur:
+            cur.execute("SELECT image_data,image_mime_type FROM product WHERE id=%s AND is_visible=true", (id,))
+            row = cur.fetchone()
+    if not row or not row["image_data"]:
+        return app.send_static_file("images/fixed.png")
+    return Response(bytes(row["image_data"]), mimetype=row["image_mime_type"], headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+
+
+@app.route("/admin/login", methods=["GET", "POST"])
+def admin_login():
+    if not os.environ.get("ADMIN_PASSWORD"):
+        abort(503, "عيّن ADMIN_PASSWORD لتفعيل إدارة الصور.")
+    if request.method == "POST":
+        supplied = request.form.get("password", "")
+        if secrets.compare_digest(supplied, os.environ["ADMIN_PASSWORD"]):
+            session["admin_authenticated"] = True
+            return redirect(url_for("admin_products"))
+        flash("كلمة المرور غير صحيحة.")
+    return render_template("admin_login.html", title="دخول الإدارة")
+
+
+@app.post("/admin/logout")
+def admin_logout():
+    session.pop("admin_authenticated", None)
+    return redirect(url_for("admin_login"))
+
+
+@app.route("/admin/products", methods=["GET", "POST"])
+def admin_products():
+    denied = admin_required()
+    if denied:
+        return denied
+    db = connection()
+    if db is None:
+        abort(503, "قاعدة البيانات غير مربوطة.")
+    if request.method == "POST":
+        try:
+            product_id = int(request.form.get("product_id", "0"))
+        except ValueError:
+            abort(400)
+        upload = request.files.get("image")
+        raw = upload.read(5 * 1024 * 1024 + 1) if upload else b""
+        signatures = [(b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"RIFF", "image/webp"), (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif")]
+        mime = next((kind for magic, kind in signatures if raw.startswith(magic)), None)
+        if not raw or len(raw) > 5 * 1024 * 1024 or not mime or (mime == "image/webp" and raw[8:12] != b"WEBP"):
+            flash("اختار صورة PNG أو JPG أو WEBP أو GIF، وحجمها أقل من 5 ميغابايت.")
+        else:
+            with db:
+                with db.cursor() as cur:
+                    cur.execute("UPDATE product SET image_data=%s,image_mime_type=%s WHERE id=%s", (raw, mime, product_id))
+                    if cur.rowcount:
+                        flash("انحفظت الصورة بقاعدة البيانات.")
+                    else:
+                        flash("ما لكيت هذا المنتج.")
+        return redirect(url_for("admin_products"))
+    with db:
+        with db.cursor() as cur:
+            cur.execute("SELECT id,name,image_data IS NOT NULL AS has_image FROM product WHERE is_visible=true ORDER BY name")
+            products = cur.fetchall()
+    return render_template("admin_products.html", title="إدارة صور المنتجات", products=products)
 
 
 def cart_lines():

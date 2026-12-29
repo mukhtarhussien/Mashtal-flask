@@ -118,6 +118,20 @@ button, a { -webkit-tap-highlight-color: transparent; }
     .reveal { opacity: 1; transform: none; }
 }
 
+.admin-page { padding-block: 42px 80px; }
+.admin-page h1 { color: var(--green); }
+.admin-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.admin-product-list { display: grid; gap: 16px; margin-top: 24px; }
+.admin-product { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 20px; align-items: center; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.admin-preview { width: 150px; aspect-ratio: 1; object-fit: cover; border-radius: 12px; background: #e9eadf; }
+.admin-product-info h2 { margin: 0; color: var(--green); font-size: 19px; }
+.admin-product-info p, .admin-message { color: var(--muted); }
+.admin-upload-form { max-width: 600px; display: grid; gap: 10px; }
+.admin-upload-form input[type="file"] { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: white; }
+.admin-upload-form .button { justify-self: start; border: 0; cursor: pointer; }
+.admin-page > .checkout-form { margin-top: 20px; }
+@media (max-width: 600px) { .admin-product { grid-template-columns: 88px minmax(0, 1fr); gap: 12px; padding: 11px; } .admin-preview { width: 88px; } .admin-product-info h2 { font-size: 16px; } .admin-upload-form .button { width: 100%; padding-inline: 10px; font-size: 14px; } }
+
 .catalog-page { padding-top: 30px; }
 .catalog-sections { display: flex; justify-content: center; gap: 10px; margin: 18px auto 36px; overflow-x: auto; scrollbar-width: none; }
 .catalog-sections::-webkit-scrollbar { display: none; }

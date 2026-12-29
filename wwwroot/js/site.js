@@ -19,4 +19,18 @@
     }
 
     renderIcons();
+
+    document.querySelectorAll('[data-image-preview]').forEach(form => {
+        const input = form.querySelector('input[type="file"]');
+        const preview = form.closest('.admin-product')?.querySelector('.admin-preview');
+        if (!input || !preview) return;
+        let currentUrl;
+        input.addEventListener('change', () => {
+            const file = input.files?.[0];
+            if (!file) return;
+            if (currentUrl) URL.revokeObjectURL(currentUrl);
+            currentUrl = URL.createObjectURL(file);
+            preview.src = currentUrl;
+        });
+    });
 })();
